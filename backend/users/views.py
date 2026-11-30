@@ -2,15 +2,18 @@ from django.conf import settings
 from django.core.mail import send_mail
 from django.shortcuts import render
 from rest_framework import status
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import EmailVerification
-from .serializers import EmailSendSerializer, EmailVerifySerializer, SignupSerializer
+from .serializers import EmailSendSerializer, EmailVerifySerializer, SignupSerializer, UserMeSerializer
+from .throttles import EmailSendRateThrottle
 
 class EmailSendView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [EmailSendRateThrottle]
+    throttle_scope = 'email_send'
 
     def post(self, request):
         serializer = EmailSendSerializer(data=request.data)
@@ -53,4 +56,9 @@ class SignupView(APIView):
             return Response(SignupSerializer(user).data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-# Create your views here.
+class UserMeView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        serializer = UserMeSerializer(request.user)
+        return Response(serializer.data, status=status.HTTP_200_OK)

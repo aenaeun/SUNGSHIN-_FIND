@@ -85,3 +85,9 @@ class SignupSerializer(serializers.ModelSerializer):
         )
         EmailVerification.objects.filter(email=user.email).delete()
         return user
+
+class UserMeSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['id', 'email', 'nickname']
+        read_only_fields = ['id', 'email', 'nickname']

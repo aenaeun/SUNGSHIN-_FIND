@@ -303,3 +303,55 @@ def test_post_create_requires_jwt_authentication():
         HTTP_AUTHORIZATION=f'Bearer {access_token}',
     )
     assert auth_res.status_code == 201
+
+@pytest.fixture(autouse=True)
+def clear_throttle_cache():
+    from django.core.cache import cache
+
+    cache.clear()
+    yield
+    cache.clear()
+
+
+@pytest.mark.django_db
+def test_user_me_endpoint():
+    from django.test import Client
+
+    client = Client()
+    url = reverse('user-me')
+
+    # 1. 비로그인 시 401 반환
+    assert client.get(url).status_code == 401
+
+    # 2. 로그인 후 Bearer 토큰으로 조회 시 id, email, nickname 반환
+    user = User.objects.create_user(
+        email='meuser@sungshin.ac.kr',
+        nickname='내정보수룡',
+        password='StrongPassword123!',
+    )
+    login_res = client.post(
+        reverse('user-login'),
+        data={'email': 'meuser@sungshin.ac.kr', 'password': 'StrongPassword123!'},
+        content_type='application/json',
+    )
+    access_token = login_res.json()['access']
+
+    me_res = client.get(url, HTTP_AUTHORIZATION=f'Bearer {access_token}')
+    assert me_res.status_code == 200
+    assert me_res.json() == {
+        'id': user.id,
+        'email': 'meuser@sungshin.ac.kr',
+        'nickname': '내정보수룡',
+    }
+
+
+@pytest.mark.django_db
+def test_send_verification_code_throttled_per_email():
+    url = reverse('user-email-send')
+
+    # 1. 같은 이메일로 1분 내 2회 연속 요청 시 두 번째는 429 차단
+    assert client_post_json(url, {'email': 'student1@sungshin.ac.kr'}).status_code == 200
+    assert client_post_json(url, {'email': 'student1@sungshin.ac.kr'}).status_code == 429
+
+    # 2. 다른 이메일은 정상 발송 (200)
+    assert client_post_json(url, {'email': 'student2@sungshin.ac.kr'}).status_code == 200
