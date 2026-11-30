@@ -2,8 +2,23 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import * as authApi from "../api/auth";
 import { SESSION_EXPIRED_EVENT } from "../api/client";
 import { ApiError } from "../api/errors";
-import { tokenStore } from "../api/token";
+import { tokenStore, userIdFromToken } from "../api/token";
 import { AuthContext } from "./AuthContext";
+
+// 내 정보 불러오기
+// 백엔드에 /api/users/me/ 가 아직 없어서(404) 로그인할 때 저장해 둔 정보로 대신함
+async function loadMe() {
+  try {
+    const me = await authApi.getMe();
+    tokenStore.saveProfile(me);
+    return me;
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
+      return tokenStore.getProfile() ?? { id: userIdFromToken(tokenStore.getAccess()) };
+    }
+    throw err;
+  }
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -13,17 +28,15 @@ export function AuthProvider({ children }) {
   // 새로고침해도 로그인 유지: 저장된 토큰으로 내 정보 다시 받아오기
   useEffect(() => {
     if (!tokenStore.getAccess()) return;
-    authApi
-      .getMe()
+    loadMe()
       .then(setUser)
-      .catch((err) => {
-        // 토큰이 만료(401)됐을 때만 지움. 서버가 잠깐 꺼진 경우엔 토큰을 남겨서 다음에 다시 시도
-        if (err instanceof ApiError && err.status === 401) tokenStore.clear();
+      .catch(() => {
+        // 토큰 만료는 client.js 가 이미 정리함. 서버가 잠깐 꺼진 경우엔 토큰을 남겨서 다음에 다시 시도
       })
       .finally(() => setReady(true));
   }, []);
 
-  // 사용 중 토큰이 만료되면(client.js 에서 신호) 화면도 로그아웃 상태로
+  // 사용 중 토큰이 완전히 만료되면(client.js 에서 신호) 화면도 로그아웃 상태로
   useEffect(() => {
     const onExpired = () => setUser(null);
     window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
@@ -33,7 +46,9 @@ export function AuthProvider({ children }) {
   const login = useCallback(async (email, password) => {
     const tokens = await authApi.login(email, password);
     tokenStore.save(tokens);
-    const me = await authApi.getMe();
+    // /me/ 가 없을 때를 대비해 로그인한 메일과 토큰 속 id 를 먼저 저장
+    tokenStore.saveProfile({ id: userIdFromToken(tokens.access), email });
+    const me = await loadMe();
     setUser(me);
     return me;
   }, []);
