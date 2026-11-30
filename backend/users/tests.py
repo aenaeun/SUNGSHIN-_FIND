@@ -304,15 +304,6 @@ def test_post_create_requires_jwt_authentication():
     )
     assert auth_res.status_code == 201
 
-@pytest.fixture(autouse=True)
-def clear_throttle_cache():
-    from django.core.cache import cache
-
-    cache.clear()
-    yield
-    cache.clear()
-
-
 @pytest.mark.django_db
 def test_user_me_endpoint():
     from django.test import Client
@@ -346,12 +337,25 @@ def test_user_me_endpoint():
 
 
 @pytest.mark.django_db
-def test_send_verification_code_throttled_per_email():
+def test_send_verification_code_throttled_per_email(monkeypatch):
     url = reverse('user-email-send')
 
-    # 1. 같은 이메일로 1분 내 2회 연속 요청 시 두 번째는 429 차단
-    assert client_post_json(url, {'email': 'student1@sungshin.ac.kr'}).status_code == 200
-    assert client_post_json(url, {'email': 'student1@sungshin.ac.kr'}).status_code == 429
+    # 1. 잘못된 이메일 형식(400)은 발송 제한에 걸리지 않음
+    assert client_post_json(url, {'email': 'invalid@gmail.com'}).status_code == 400
 
-    # 2. 다른 이메일은 정상 발송 (200)
+    # 2. 첫 번째 정상 발송 -> 200
+    assert client_post_json(url, {'email': 'student1@sungshin.ac.kr'}).status_code == 200
+
+    # 3. 1분 이내 동일 이메일 재발송 -> 429 + Retry-After 헤더 반환
+    res_blocked = client_post_json(url, {'email': 'student1@sungshin.ac.kr'})
+    assert res_blocked.status_code == 429
+    assert 'Retry-After' in res_blocked.headers
+
+    # 4. 다른 이메일은 독립적으로 정상 발송 -> 200
     assert client_post_json(url, {'email': 'student2@sungshin.ac.kr'}).status_code == 200
+
+    # 5. 60초 경과 후에는 동일 이메일도 다시 발송 가능 -> 200
+    verification = EmailVerification.objects.get(email='student1@sungshin.ac.kr')
+    verification.expires_at -= timedelta(seconds=61)
+    verification.save(update_fields=['expires_at'])
+    assert client_post_json(url, {'email': 'student1@sungshin.ac.kr'}).status_code == 200

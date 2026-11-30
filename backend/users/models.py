@@ -56,6 +56,18 @@ class EmailVerification(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     @classmethod
+    def get_retry_after_seconds(cls, email, cooldown_seconds=60, expire_minutes=5):
+        record = cls.objects.filter(email=email).first()
+        if not record:
+            return 0
+
+        sent_at = record.expires_at - timedelta(minutes=expire_minutes)
+        elapsed = (timezone.now() - sent_at).total_seconds()
+        if elapsed < cooldown_seconds:
+            return max(1, int(cooldown_seconds - elapsed))
+        return 0
+
+    @classmethod
     def create_or_update_code(cls, email, expire_minutes=5):
         code = f'{random.randint(0, 999999):06d}'
         expires_at = timezone.now() + timedelta(minutes=expire_minutes)
