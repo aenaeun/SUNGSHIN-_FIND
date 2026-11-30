@@ -4,6 +4,7 @@ import { AuthLayout } from "./components/AuthLayout";
 import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { NotificationsPage } from "./pages/NotificationsPage";
 import { PostDetailPage } from "./pages/PostDetailPage";
 import { PostFormPage } from "./pages/PostFormPage";
 import { PostListPage } from "./pages/PostListPage";
@@ -31,6 +32,14 @@ export default function App() {
           }
         />
         <Route path="posts/:id" element={<PostDetailRoute />} />
+        <Route
+          path="notifications"
+          element={
+            <RequireAuth>
+              <NotificationsPage />
+            </RequireAuth>
+          }
+        />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
       <Route element={<AuthLayout />}>

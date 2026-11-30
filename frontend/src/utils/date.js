@@ -19,3 +19,14 @@ export function daysAgoInputValue(n) {
   const pad = (v) => String(v).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
+
+// "방금 전", "5분 전", "3시간 전", "2일 전", 그 이상은 "11월 20일"
+// now 는 화면을 그리는 중에 Date.now() 를 부르지 않도록 바깥에서 받아옴
+export function timeAgo(value, now) {
+  const diff = Math.max(0, now - new Date(value).getTime()) / 1000;
+  if (diff < 60) return "방금 전";
+  if (diff < 3600) return `${Math.floor(diff / 60)}분 전`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}시간 전`;
+  if (diff < 86400 * 7) return `${Math.floor(diff / 86400)}일 전`;
+  return formatDate(value);
+}
