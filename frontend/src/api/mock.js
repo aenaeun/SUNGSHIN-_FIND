@@ -48,6 +48,12 @@ const routes = [
     return { access: `mock-${user.id}`, refresh: `mock-refresh-${user.id}` };
   }],
 
+  ["POST", /^\/api\/users\/token\/refresh\/$/, ({ body }) => {
+    const id = body.refresh?.replace("mock-refresh-", "");
+    if (!db.users.some((u) => String(u.id) === id)) fail(401, { detail: "다시 로그인해 주세요." });
+    return { access: `mock-${id}` };
+  }],
+
   ["GET", /^\/api\/users\/me\/$/, ({ token }) => {
     const user = currentUser(token);
     if (!user) fail(401, { detail: "로그인이 필요해요." });
@@ -88,6 +94,7 @@ const serializePost = (p, user) => ({
 
 // 실제 매칭 규칙(backend/posts/matching.py)을 아주 단순하게 흉내
 function mockMatches(post) {
+  if (post.status !== "OPEN") return []; // 반환완료 게시물은 매칭에서 빠짐 (#23)
   return posts
     .filter((o) => o.post_type !== post.post_type && o.status === "OPEN" && o.category === post.category)
     .map((o) => {
@@ -97,6 +104,7 @@ function mockMatches(post) {
       const score = reasons.reduce((sum, r) => sum + Number(r.split("+")[1]), 0);
       return { post: o, score, reasons };
     })
+    .filter((m) => m.score >= 50) // 백엔드처럼 50점 이상만 후보
     .sort((a, b) => b.score - a.score);
 }
 
@@ -118,6 +126,10 @@ routes.push(
     if (!body.title?.trim()) fail(400, { title: ["제목을 입력해 주세요."] });
     const post = { ...body, id: nextPostId++, status: "OPEN", author: user.nickname, created_at: new Date().toISOString() };
     posts.push(post);
+    // 70점 이상 매칭이 있으면 작성자에게 알림 (#22)
+    for (const m of mockMatches(post)) {
+      if (m.score >= 70) notifications.push({ id: nextNotificationId++, recipient: user.nickname, mine: post.id, other: m.post.id, is_read: false, created_at: new Date().toISOString() });
+    }
     return serializePost(post, user);
   }],
 
@@ -130,9 +142,79 @@ routes.push(
     const post = findPost(params[0]);
     if (!user || post.author !== user.nickname) fail(403, { detail: "작성자만 삭제할 수 있어요." });
     posts.splice(posts.indexOf(post), 1);
+    removeNotificationsOf(post.id);
     return null;
   }],
+
+  // 반환완료 ↔ 진행중 (#23)
+  ["PATCH", /^\/api\/posts\/(\d+)\/status\/$/, ({ params, body, user }) => {
+    const post = findPost(params[0]);
+    if (!user) fail(401, { detail: "로그인이 필요해요." });
+    if (post.author !== user.nickname) fail(403, { detail: "작성자만 상태를 바꿀 수 있어요." });
+    post.status = body.status;
+    if (post.status === "RETURNED") removeNotificationsOf(post.id); // 매칭이 사라지면 알림도 삭제
+    return serializePost(post, user);
+  }],
+
+  // ───── 알림 (#22) ─────
+  ["GET", /^\/api\/notifications\/$/, ({ query, user }) => {
+    if (!user) fail(401, { detail: "로그인이 필요해요." });
+    return myNotifications(user)
+      .filter((n) => query.get("unread") !== "true" || !n.is_read)
+      .map(serializeNotification);
+  }],
+
+  ["GET", /^\/api\/notifications\/unread-count\/$/, ({ user }) => {
+    if (!user) fail(401, { detail: "로그인이 필요해요." });
+    return { unread_count: myNotifications(user).filter((n) => !n.is_read).length };
+  }],
+
+  ["POST", /^\/api\/notifications\/(\d+)\/read\/$/, ({ params, user }) => {
+    const n = myNotifications(user).find((x) => x.id === Number(params[0])) ?? fail(404, { detail: "Not found." });
+    n.is_read = true;
+    return serializeNotification(n);
+  }],
+
+  ["POST", /^\/api\/notifications\/read-all\/$/, ({ user }) => {
+    const unread = myNotifications(user).filter((n) => !n.is_read);
+    unread.forEach((n) => (n.is_read = true));
+    return { updated: unread.length };
+  }],
 );
+
+let nextNotificationId = 1;
+const notifications = [];
+const myNotifications = (user) =>
+  notifications.filter((n) => user && n.recipient === user.nickname).sort((a, b) => b.created_at.localeCompare(a.created_at));
+const removeNotificationsOf = (postId) => {
+  for (let i = notifications.length - 1; i >= 0; i--) {
+    if (notifications[i].mine === postId || notifications[i].other === postId) notifications.splice(i, 1);
+  }
+};
+const summary = (p) => ({
+  id: p.id,
+  post_type: p.post_type,
+  title: p.title,
+  category_display: label("category", p.category),
+  location_display: label("location", p.location),
+  event_date: p.event_date,
+});
+function serializeNotification(n) {
+  const mine = findPost(n.mine);
+  const other = findPost(n.other);
+  const match = mockMatches(mine).find((m) => m.post.id === other.id) ?? { score: 0, reasons: [] };
+  const kind = other.post_type === "FOUND" ? "습득물" : "분실물";
+  return {
+    id: n.id,
+    message: `'${mine.title}'와(과) 비슷한 ${kind}이 올라왔어요 (${match.score}점)`,
+    score: match.score,
+    reasons: match.reasons,
+    my_post: summary(mine),
+    other_post: summary(other),
+    is_read: n.is_read,
+    created_at: n.created_at,
+  };
+}
 
 export async function mockRequest(method, url, body = {}, token) {
   await new Promise((r) => setTimeout(r, 300)); // 실제 네트워크처럼 약간 기다림
