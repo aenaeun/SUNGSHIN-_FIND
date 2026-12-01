@@ -10,23 +10,44 @@ const USE_MOCK = import.meta.env.VITE_USE_MOCK === "true";
  * 모든 API 호출이 거쳐가는 함수
  * - JSON 으로 주고받기
  * - 로그인 상태면 Authorization 헤더에 토큰 자동 첨부 (auth: false 면 안 붙임)
+ * - access 토큰이 만료(401)되면 refresh 토큰으로 새로 받아서 한 번 더 시도
  * - 실패하면 ApiError 를 던짐 → 화면에서 try/catch 로 처리
  */
 export async function request(path, { method = "GET", body, params, auth = true } = {}) {
-  const query = params ? `?${new URLSearchParams(params)}` : "";
+  const url = path + (params ? `?${new URLSearchParams(params)}` : "");
   // 로그인·회원가입처럼 토큰이 필요 없는 요청에 만료된 토큰을 붙이면 401 이 나서 막힘 → 아예 안 붙임
   const token = auth ? tokenStore.getAccess() : null;
 
+  try {
+    return await send(method, url, body, token);
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.status !== 401 || !token) throw err;
+    // access 토큰 만료 → 새로 받아서 재시도. refresh 도 만료됐으면 로그아웃
+    if (await refreshAccessToken()) {
+      try {
+        return await send(method, url, body, tokenStore.getAccess());
+      } catch (retryErr) {
+        if (retryErr instanceof ApiError && retryErr.status === 401) expireSession();
+        throw retryErr;
+      }
+    }
+    expireSession();
+    throw err;
+  }
+}
+
+// 실제로 한 번 요청을 보내는 부분
+async function send(method, url, body, token) {
   if (USE_MOCK) {
     // mock 모드일 때만 불러옴 → 배포용 빌드에는 가짜 서버 코드가 들어가지 않음
     const { mockRequest } = await import("./mock");
-    return handleAuthError(() => mockRequest(method, path + query, body, token), token);
+    return mockRequest(method, url, body, token);
   }
 
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(`${BASE_URL}${path}${query}`, {
+  const res = await fetch(`${BASE_URL}${url}`, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -40,27 +61,34 @@ export async function request(path, { method = "GET", body, params, auth = true 
     data = text; // HTML 에러 페이지 등 JSON 이 아닌 응답
   }
 
-  if (!res.ok) {
-    if (res.status === 401 && token) expireSession();
-    throw new ApiError(res.status, data);
-  }
+  if (!res.ok) throw new ApiError(res.status, data);
   return data;
 }
 
-// 토큰을 보냈는데 401 → 토큰 만료. 저장된 토큰을 지우고 AuthProvider 에 알림 → 화면도 로그아웃 상태로
+// 여러 요청이 동시에 401 을 받아도 refresh 요청은 한 번만 보내도록 진행 중인 요청을 공유
+let refreshing = null;
+function refreshAccessToken() {
+  const refresh = tokenStore.getRefresh();
+  if (!refresh) return Promise.resolve(false);
+  if (!refreshing) {
+    refreshing = send("POST", "/api/users/token/refresh/", { refresh }, null)
+      .then((data) => {
+        tokenStore.save(data); // { access } (설정에 따라 refresh 도 새로 옴)
+        return true;
+      })
+      .catch(() => false)
+      .finally(() => {
+        refreshing = null;
+      });
+  }
+  return refreshing;
+}
+
+// 다시 로그인해야 하는 상태 → 저장된 토큰을 지우고 AuthProvider 에 알림 → 화면도 로그아웃 상태로
 export const SESSION_EXPIRED_EVENT = "sf:session-expired";
 function expireSession() {
   tokenStore.clear();
   window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
-}
-
-async function handleAuthError(run, token) {
-  try {
-    return await run();
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 401 && token) expireSession();
-    throw err;
-  }
 }
 
 export const getHealth = () => request("/api/health");

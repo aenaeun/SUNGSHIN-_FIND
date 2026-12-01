@@ -1,6 +1,7 @@
 import { request } from "./client";
 
-// 회원가입(#14)·이메일 인증(#15)은 백엔드 구현 주소, 로그인·내 정보는 백엔드 담당과 맞춰야 하는 예상 주소
+// 회원가입(#14)·이메일 인증(#15)·로그인(#16)은 백엔드 구현 주소
+// "내 정보"(/me/)만 아직 백엔드에 없음 → AuthProvider 에서 없을 때도 동작하도록 처리
 // 주소나 필드 이름이 바뀌면 이 파일만 고치면 됨
 
 // 학교 이메일로 인증 코드 발송
@@ -19,9 +20,9 @@ export const signup = ({ email, nickname, password, passwordConfirm }) =>
     auth: false,
   });
 
-// 로그인 → { access, refresh }  (JWT 가정)
+// 로그인 (#16, simplejwt) → { access, refresh }
 export const login = (email, password) =>
   request("/api/users/login/", { method: "POST", body: { email, password }, auth: false });
 
-// 내 정보 → { id, email, nickname }
+// 내 정보 → { id, email, nickname }  ⚠️ 백엔드 미구현 (404)
 export const getMe = () => request("/api/users/me/");
