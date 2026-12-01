@@ -303,3 +303,59 @@ def test_post_create_requires_jwt_authentication():
         HTTP_AUTHORIZATION=f'Bearer {access_token}',
     )
     assert auth_res.status_code == 201
+
+@pytest.mark.django_db
+def test_user_me_endpoint():
+    from django.test import Client
+
+    client = Client()
+    url = reverse('user-me')
+
+    # 1. 비로그인 시 401 반환
+    assert client.get(url).status_code == 401
+
+    # 2. 로그인 후 Bearer 토큰으로 조회 시 id, email, nickname 반환
+    user = User.objects.create_user(
+        email='meuser@sungshin.ac.kr',
+        nickname='내정보수룡',
+        password='StrongPassword123!',
+    )
+    login_res = client.post(
+        reverse('user-login'),
+        data={'email': 'meuser@sungshin.ac.kr', 'password': 'StrongPassword123!'},
+        content_type='application/json',
+    )
+    access_token = login_res.json()['access']
+
+    me_res = client.get(url, HTTP_AUTHORIZATION=f'Bearer {access_token}')
+    assert me_res.status_code == 200
+    assert me_res.json() == {
+        'id': user.id,
+        'email': 'meuser@sungshin.ac.kr',
+        'nickname': '내정보수룡',
+    }
+
+
+@pytest.mark.django_db
+def test_send_verification_code_throttled_per_email(monkeypatch):
+    url = reverse('user-email-send')
+
+    # 1. 잘못된 이메일 형식(400)은 발송 제한에 걸리지 않음
+    assert client_post_json(url, {'email': 'invalid@gmail.com'}).status_code == 400
+
+    # 2. 첫 번째 정상 발송 -> 200
+    assert client_post_json(url, {'email': 'student1@sungshin.ac.kr'}).status_code == 200
+
+    # 3. 1분 이내 동일 이메일 재발송 -> 429 + Retry-After 헤더 반환
+    res_blocked = client_post_json(url, {'email': 'student1@sungshin.ac.kr'})
+    assert res_blocked.status_code == 429
+    assert 'Retry-After' in res_blocked.headers
+
+    # 4. 다른 이메일은 독립적으로 정상 발송 -> 200
+    assert client_post_json(url, {'email': 'student2@sungshin.ac.kr'}).status_code == 200
+
+    # 5. 60초 경과 후에는 동일 이메일도 다시 발송 가능 -> 200
+    verification = EmailVerification.objects.get(email='student1@sungshin.ac.kr')
+    verification.expires_at -= timedelta(seconds=61)
+    verification.save(update_fields=['expires_at'])
+    assert client_post_json(url, {'email': 'student1@sungshin.ac.kr'}).status_code == 200
