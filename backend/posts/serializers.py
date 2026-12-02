@@ -29,6 +29,7 @@ class PostSerializer(serializers.ModelSerializer):
             'location_detail',
             'event_date',
             'description',
+            'image',
             'status', 'status_display',
             'author', 'is_mine',
             'created_at', 'updated_at',
