@@ -11,6 +11,7 @@ import tempfile
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
@@ -99,14 +100,15 @@ def test_too_large_image_rejected(client_and_user, settings):
     assert 'image' in response.data
 
 
-def test_replacing_image_deletes_old_file(client_and_user):
+def test_replacing_image_deletes_old_file(client_and_user, django_capture_on_commit_callbacks):
     client, _ = client_and_user
     post_id = client.post(reverse('post-list'), payload(image=make_image()), format='multipart').data['id']
     old_name = Post.objects.get(pk=post_id).image.name
 
-    response = client.patch(
-        reverse('post-detail', args=[post_id]), {'image': make_image('new.png', fmt='PNG')}, format='multipart'
-    )
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client.patch(
+            reverse('post-detail', args=[post_id]), {'image': make_image('new.png', fmt='PNG')}, format='multipart'
+        )
 
     assert response.status_code == 200
     post = Post.objects.get(pk=post_id)
@@ -114,13 +116,35 @@ def test_replacing_image_deletes_old_file(client_and_user):
     assert not post.image.storage.exists(old_name)
 
 
-def test_deleting_post_deletes_image(client_and_user):
+def test_old_image_kept_when_save_fails(client_and_user):
+    # #67 리뷰: 저장이 실패(롤백)하면 예전 사진 파일은 지워지면 안 됨
+    client, _ = client_and_user
+    post_id = client.post(reverse('post-list'), payload(image=make_image()), format='multipart').data['id']
+    post = Post.objects.get(pk=post_id)
+    old_name = post.image.name
+
+    class SaveFailed(Exception):
+        pass
+
+    with pytest.raises(SaveFailed):
+        with transaction.atomic():
+            post.image = make_image('new.png', fmt='PNG')
+            post.save()
+            raise SaveFailed  # 저장 도중 다른 오류가 나서 롤백되는 상황
+
+    post.refresh_from_db()
+    assert post.image.name == old_name           # DB 는 예전 경로 그대로
+    assert post.image.storage.exists(old_name)   # 파일도 그대로 남아 있어야 함 (깨진 이미지 X)
+
+
+def test_deleting_post_deletes_image(client_and_user, django_capture_on_commit_callbacks):
     client, _ = client_and_user
     post_id = client.post(reverse('post-list'), payload(image=make_image()), format='multipart').data['id']
     post = Post.objects.get(pk=post_id)
     name, storage = post.image.name, post.image.storage
 
-    assert client.delete(reverse('post-detail', args=[post_id])).status_code == 204
+    with django_capture_on_commit_callbacks(execute=True):
+        assert client.delete(reverse('post-detail', args=[post_id])).status_code == 204
     assert not storage.exists(name)
 
 

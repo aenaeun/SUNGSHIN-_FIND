@@ -42,6 +42,7 @@
 | 파일명 | `posts/연/월/uuid.확장자` | 한글·공백 파일명 문제, 같은 이름 덮어쓰기 방지 |
 
 - 사진을 바꾸거나 게시물을 지우면 예전 파일도 버킷에서 삭제 (용량 낭비 방지)
+  - 삭제는 DB 저장이 확정된 뒤(`transaction.on_commit`)에만 실행 → 저장이 실패해도 예전 사진이 깨지지 않음
 - Ingress / nginx 기본 요청 크기 제한이 **1MB**라서 5MB 사진이 `413 Request Entity Too Large`로 막힘 → 6MB로 늘림
 
 ## 4. GCP 설정 (최초 1회)
@@ -103,3 +104,4 @@ kubectl get pods -n dev
 | 재배포 후 기존 사진 전부 사라짐 | 컨테이너 디스크는 Pod 와 함께 삭제됨 | 위와 동일 |
 | 큰 사진 업로드 시 `413` | ingress-nginx / nginx 기본 1MB 제한 | `proxy-body-size`, `client_max_body_size` 6m |
 | 키 파일을 이미지에 넣으면 유출 위험 | Docker Hub 이미지에 비밀 정보 포함 | k8s Secret 을 파일로 마운트 (`/var/secrets/gcs`) |
+| (리뷰에서 발견) 사진 교체 중 저장이 실패하면 이미지가 깨질 수 있음 | 저장 **전**(pre_save)에 예전 파일을 먼저 삭제 | 예전 경로만 기억하고 저장 확정 후(`on_commit`) 삭제 |
