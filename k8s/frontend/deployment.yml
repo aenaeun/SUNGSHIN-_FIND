@@ -23,7 +23,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: slwnt31/sungshin-find-frontend:latest
+          image: aenaeun/sungshin-find-frontend:latest
           imagePullPolicy: Always
           ports:
             - containerPort: 80
